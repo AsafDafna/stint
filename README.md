@@ -148,11 +148,13 @@ Check: `tmutil isexcluded "$HOME/Library/Application Support/stint"` prints `[Ex
 
 Ask which terminal and shell the person uses. With herdr (a terminal multiplexer) in Ghostty, the collector
 asks herdr's socket for the focused pane's directory; skip this step. Herdr.app (the herdr desktop app) works
-the same way through its own sockets, so skip this step for it too. For zsh in Ghostty without herdr,
-Terminal, iTerm2 or Warp, add these lines to `~/.zshrc`. Other terminals and shells record no directory.
+the same way through its own sockets, so skip this step for it too. Rex works the same way through the Rex
+server's socket: the collector finds the session that the Rex window's title names and records the directory of
+that session's focused pane, so skip this step for Rex. For zsh in Ghostty without herdr, Terminal, iTerm2 or
+Warp, add these lines to `~/.zshrc`. Other terminals and shells record no directory.
 
 ```zsh
-# stint: expose the active shell's cwd to the collector (fallback for terminals other than herdr/Ghostty and Herdr.app)
+# stint: expose the active shell's cwd to the collector (fallback for terminals other than herdr/Ghostty, Herdr.app and Rex)
 _stint_cwd() { local d="$HOME/.local/state/stint/cwd"; [[ -d "$d" ]] || command mkdir -p -m 700 "$d"; ( umask 077; print -rn -- "$PWD" > "$d/${${TTY:t}:-notty}" ) }
 autoload -Uz add-zsh-hook && add-zsh-hook chpwd _stint_cwd && add-zsh-hook precmd _stint_cwd
 ```

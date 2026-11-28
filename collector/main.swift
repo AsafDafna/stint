@@ -17,6 +17,7 @@ enum Paths {
     static let herdrSocket = home + "/.config/herdr/herdr.sock"
     static let herdrAppSocket = home + "/.config/herdr-app/herdr-app.sock"
     static let herdrCoreSocket = home + "/.local/state/herdr-core/default/default.sock"
+    static let rexSocket = home + "/Library/Application Support/rex/server.sock"
 }
 
 enum Bundles {
@@ -29,6 +30,7 @@ enum Bundles {
     /// The herdr desktop app runs on herdr-core, not on the TUI server, so it must stay out of herdrHosts:
     /// there it would query the wrong socket and veto the remote branch.
     static let herdrApp = "dev.herdr.app"
+    static let rex = "com.superlogical.rex"
     /// Synthetic `app` for samples driven by remote input (iPad over mosh into a herdr client or Moshi) while the
     /// Mac is idle or locked. Not a real bundle id on purpose: it must never collide with the brain's NonWorkApps
     /// (`com.apple.loginwindow`, the screen saver), and rules attribute these samples by cwd.
@@ -610,24 +612,30 @@ enum Herdr {
 
     private static func nextId() -> Int { counter += 1; return counter }
 
-    static func roundTrip(_ request: Data, timeoutS: Int, at path: String = Paths.herdrSocket) -> Data? {
+    /// A connected stream socket with send and receive timeouts; the caller closes it.
+    static func connect(_ path: String, timeoutS: Int) -> Int32? {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { return nil }
-        defer { Darwin.close(fd) }
         var on: Int32 = 1
-        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))  // avoid SIGPIPE killing the daemon if herdr closes between connect and send
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))  // avoid SIGPIPE killing the daemon if the peer closes between connect and send
         var tv = timeval(tv_sec: timeoutS, tv_usec: 0)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
-        guard path.utf8.count < MemoryLayout.size(ofValue: addr.sun_path) else { return nil }
+        guard path.utf8.count < MemoryLayout.size(ofValue: addr.sun_path) else { Darwin.close(fd); return nil }
         withUnsafeMutableBytes(of: &addr.sun_path) { $0.copyBytes(from: path.utf8) }  // struct is zeroed, so it stays NUL-terminated
         let len = socklen_t(MemoryLayout<sockaddr_un>.size)
         let connected = withUnsafePointer(to: &addr) { p in
-            p.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, len) }
+            p.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(fd, $0, len) }
         }
-        guard connected == 0 else { return nil }
+        guard connected == 0 else { Darwin.close(fd); return nil }
+        return fd
+    }
+
+    static func roundTrip(_ request: Data, timeoutS: Int, at path: String = Paths.herdrSocket) -> Data? {
+        guard let fd = connect(path, timeoutS: timeoutS) else { return nil }
+        defer { Darwin.close(fd) }
         let sent = request.withUnsafeBytes { buf in Darwin.send(fd, buf.baseAddress, buf.count, 0) }
         guard sent == request.count else { return nil }
         var out = Data()
@@ -669,6 +677,92 @@ enum HerdrCore {
     static func moshiPane(pid: pid_t, tdev: UInt32) -> Herdr.Pane? {
         guard let address = Sensors.moshiTerminal(pid: pid, tdev: tdev), let reply = terminal(address) else { return nil }
         return Herdr.Pane(cwd: Pure.herdrCoreCwd(reply), title: Pure.herdrCoreTitle(reply))
+    }
+}
+
+// MARK: - Rex socket client (one short WebSocket per sample; the whole exchange shares one deadline)
+
+enum Rex {
+    /// The cwd of the focused pane in the session that Rex.app's front window shows.
+    static func focusedCwd(windowTitle: String?, timeoutS: Int = 1) -> String? {
+        guard let title = windowTitle else { return nil }
+        return exchange(timeoutS: timeoutS) { call in
+            guard let all = call("session.attach_all", ["event_scope": "session"]),
+                  let session = Pure.rexSession(forWindowTitle: title, in: all),
+                  let view = call("session.view", ["session_id": session]),
+                  let block = Pure.rexFocusedBlock(view),
+                  let process = call("block.method", ["session_id": session, "block_id": block, "method": "process"])
+            else { return nil }
+            return Pure.rexProcessCwd(process)
+        }
+    }
+
+    /// Upgrade, hello and welcome, then `body` with a `call(method, payload)` that returns the matching response.
+    private static func exchange(timeoutS: Int, _ body: (_ call: (String, [String: Any]) -> [UInt8]?) -> String?) -> String? {
+        guard let fd = Herdr.connect(Paths.rexSocket, timeoutS: timeoutS) else { return nil }
+        defer { Darwin.close(fd) }
+        let deadline = Date().addingTimeInterval(TimeInterval(timeoutS))
+        var buf: [UInt8] = []
+
+        func send(_ bytes: [UInt8]) -> Bool {
+            bytes.withUnsafeBytes { Darwin.send(fd, $0.baseAddress, $0.count, 0) } == bytes.count
+        }
+        func sendFrame(_ opcode: UInt8, _ payload: [UInt8]) -> Bool {
+            var mask = [UInt8](repeating: 0, count: 4)
+            arc4random_buf(&mask, mask.count)
+            return send(Pure.wsClientFrame(opcode: opcode, payload: payload, mask: mask))
+        }
+        func fill() -> Bool {
+            let leftUs = Int(deadline.timeIntervalSinceNow * 1e6)
+            guard leftUs > 0 else { return false }
+            let us = max(leftUs, 1000)   // a zero timeval means "wait forever"
+            var tv = timeval(tv_sec: us / 1_000_000, tv_usec: Int32(us % 1_000_000))
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+            var chunk = [UInt8](repeating: 0, count: 65_536)
+            let n = recv(fd, &chunk, chunk.count, 0)
+            guard n > 0 else { return false }
+            buf += chunk[0..<n]
+            return true
+        }
+        func readMessage() -> [UInt8]? {
+            var message: [UInt8] = []
+            while true {
+                guard let (frame, used) = Pure.wsServerFrame(buf) else {
+                    guard fill() else { return nil }
+                    continue
+                }
+                buf.removeFirst(used)
+                switch frame.opcode {
+                case 0x0, 0x1:
+                    message += frame.payload
+                    if frame.fin { return message }
+                case 0x8: return nil
+                default: continue   // ping, pong, binary
+                }
+            }
+        }
+
+        var key = [UInt8](repeating: 0, count: 16)
+        arc4random_buf(&key, key.count)
+        guard send(Pure.rexUpgradeRequest(key: Data(key).base64EncodedString())) else { return nil }
+        while Pure.httpHead(buf) == nil { guard fill() else { return nil } }
+        guard let head = Pure.httpHead(buf), head.accepted else { return nil }
+        buf.removeFirst(head.length)
+        guard sendFrame(0x1, Pure.rexHello()), let welcome = readMessage(), Pure.rexWelcomed(welcome) else { return nil }
+
+        var lastId = 0
+        func call(_ method: String, _ payload: [String: Any]) -> [UInt8]? {
+            lastId += 1
+            let id = String(lastId)
+            guard sendFrame(0x1, Pure.rexRequest(id: id, method: method, payload: payload)) else { return nil }
+            while let message = readMessage() {
+                if Pure.rexResponseId(message) == id { return message }
+            }
+            return nil
+        }
+        let result = body(call)
+        _ = sendFrame(0x8, [0x03, 0xE8])   // status 1000; an empty close makes the Rex server log a warning per sample
+        return result
     }
 }
 
@@ -888,8 +982,8 @@ final class Collector {
             return Sample(ts: nowTs(), kind: "sample", app: Bundles.remote, title: title ?? "remote", url: nil,
                           cwd: cwd, idleS: idle, callApp: Sensors.callApp())
         }
-        var title: String?
-        if let pid = front?.processIdentifier { title = Pure.normalizeTitle(Sensors.focusedWindowTitle(pid: pid)) }
+        let rawTitle = front.flatMap { Sensors.focusedWindowTitle(pid: $0.processIdentifier) }
+        let title = Pure.normalizeTitle(rawTitle)
         var url: String?
         if let a = app, Bundles.browsers.contains(a) {
             url = browser.url(for: a)
@@ -899,6 +993,9 @@ final class Collector {
             cwd = Herdr.foregroundCwd() ?? Sensors.cwdFromHookFiles()
         } else if app == Bundles.herdrApp {
             cwd = HerdrApp.focusedCwd() ?? Sensors.cwdFromHookFiles()
+        } else if app == Bundles.rex {
+            // No hook-file fallback: Rex panes mostly run agents, so the newest shell prompt is usually another pane's.
+            cwd = Rex.focusedCwd(windowTitle: rawTitle)
         } else if let a = app, Bundles.terminals.contains(a) {
             cwd = Sensors.cwdFromHookFiles()
         }
@@ -1535,6 +1632,10 @@ func selftestLines(redacted: Bool = false) -> [String] {
     out.append("herdr cwd:          \(redacted ? presence(herdrCwd) : (herdrCwd ?? "nil"))")
     let herdrAppCwd = HerdrApp.focusedCwd()
     out.append("Herdr.app cwd:      \(redacted ? presence(herdrAppCwd) : (herdrAppCwd ?? "nil"))")
+    let rexTitle = NSRunningApplication.runningApplications(withBundleIdentifier: Bundles.rex).first
+        .flatMap { Sensors.focusedWindowTitle(pid: $0.processIdentifier) }
+    let rexCwd = Rex.focusedCwd(windowTitle: rexTitle)
+    out.append("Rex cwd:            \(redacted ? presence(rexCwd) : (rexCwd ?? "nil"))")
     let hookCwd = Sensors.cwdFromHookFiles()
     out.append("hook cwd:           \(redacted ? presence(hookCwd) : (hookCwd ?? "nil (no files in \(Paths.cwdDir))"))")
     if let f = Sensors.frontmost() {

@@ -131,6 +131,59 @@ enum PureTests {
         expect(Pure.herdrCoreTitle(Data(coreErr.utf8)), nil, "core title: error reply -> nil")
         expect(Pure.herdrCoreTitle(Data("garbage".utf8)), nil, "core title: garbage -> nil")
 
+        // --- Rex control API (WebSocket over the server socket)
+        let mask: [UInt8] = [0x01, 0x02, 0x03, 0x04]
+        expect(Pure.wsClientFrame(opcode: 0x1, payload: Array("hi".utf8), mask: mask), [0x81, 0x82, 1, 2, 3, 4, 0x69, 0x6B],
+               "client frame: 7-bit length, payload masked")
+        let big = Pure.wsClientFrame(opcode: 0x1, payload: [UInt8](repeating: 0, count: 200), mask: [0xFF, 0, 0, 0])
+        expect(Array(big.prefix(9)), [0x81, 0xFE, 0x00, 0xC8, 0xFF, 0, 0, 0, 0xFF], "client frame: 16-bit length")
+        expect(big.count, 208, "client frame: 16-bit length, whole payload follows")
+        expect(Pure.wsClientFrame(opcode: 0x8, payload: [], mask: mask), [0x88, 0x80, 1, 2, 3, 4], "client close frame")
+        let small = Pure.wsServerFrame([0x81, 0x02, 0x6F, 0x6B, 0x81])
+        expect(small?.frame, Pure.WSFrame(fin: true, opcode: 0x1, payload: Array("ok".utf8)), "server frame: 7-bit")
+        expect(small?.length, 4, "server frame: stops at the frame's end")
+        let long = Pure.wsServerFrame([0x01, 0x7E, 0x00, 0x7E] + [UInt8](repeating: 0x61, count: 126))
+        expect(long?.frame, Pure.WSFrame(fin: false, opcode: 0x1, payload: [UInt8](repeating: 0x61, count: 126)),
+               "server frame: 16-bit length, fin bit clear")
+        expect(long?.length, 130, "server frame: 16-bit length taken")
+        expect(Pure.wsServerFrame([0x81, 0x05, 0x61])?.length, nil, "server frame: incomplete -> nil")
+        expect(Pure.wsServerFrame([0x81, 0x81, 0, 0, 0, 0, 0x61])?.length, nil, "server frame: masked -> nil")
+        func head(_ s: String) -> String? { Pure.httpHead(Array(s.utf8)).map { "\($0.accepted) \($0.length)" } }
+        expect(head("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\r\n\u{81}"), "true 56", "upgrade accepted, frame bytes after the head")
+        expect(head("HTTP/1.1 403 Forbidden\r\n\r\n"), "false 26", "upgrade refused")
+        expect(head("HTTP/1.1 101 Switching Protocols\r\n"), nil, "upgrade head incomplete -> nil")
+        expect(String(decoding: Pure.rexHello(), as: UTF8.self),
+               #"{"api_revision":24,"client":{"kind":"other","name":"stint"},"type":"hello"}"#, "rex hello wire format")
+        expect(String(decoding: Pure.rexRequest(id: "3", method: "block.method", payload: ["session_id": "s1", "block_id": "b1", "method": "process"]), as: UTF8.self),
+               #"{"id":"3","method":"block.method","payload":{"block_id":"b1","method":"process","session_id":"s1"},"type":"request"}"#,
+               "rex request wire format")
+        func bytes(_ s: String) -> [UInt8] { Array(s.utf8) }
+        expect(Pure.rexWelcomed(bytes(#"{"type":"welcome","protocol":"rex.control.v1","limits":{"max_message_bytes":1048576}}"#)), true, "welcome")
+        expect(Pure.rexWelcomed(bytes(#"{"type":"welcome","protocol":"rex.control.v2"}"#)), false, "welcome: other protocol")
+        expect(Pure.rexResponseId(bytes(#"{"type":"response","id":"2","seq":0,"payload":{}}"#)), "2", "response id")
+        expect(Pure.rexResponseId(bytes(#"{"type":"event","id":"2","seq":4,"event":{}}"#)), nil, "event is no response")
+        let sessions = bytes(#"{"type":"response","id":"1","seq":0,"payload":{"sessions":[{"session_id":"s1","label":"demo"},{"session_id":"s2","label":"lunar-demo"},{"session_id":"s3","label":"notes"}]}}"#)
+        expect(Pure.rexSession(forWindowTitle: "Claude Code - notes", in: sessions), "s3", "session from the title's label")
+        expect(Pure.rexSession(forWindowTitle: "git log - notes - demo", in: sessions), "s1", "only the label at the end counts")
+        expect(Pure.rexSession(forWindowTitle: "zsh ~ - lunar-demo", in: sessions), "s2", "label needs the ' - ' separator: demo does not match lunar-demo")
+        expect(Pure.rexSession(forWindowTitle: "Settings - Themes", in: sessions), nil, "no label matches -> nil")
+        let twins = bytes(#"{"type":"response","id":"1","seq":0,"payload":{"sessions":[{"session_id":"s1","label":"demo"},{"session_id":"s2","label":"demo"}]}}"#)
+        expect(Pure.rexSession(forWindowTitle: "zsh - demo", in: twins), nil, "two sessions share the label -> nil")
+        let rexErr = #"{"type":"response","id":"1","seq":0,"error":{"code":"conflict","message":"x","status":409}}"#
+        expect(Pure.rexSession(forWindowTitle: "zsh - demo", in: bytes(rexErr)), nil, "sessions: error response -> nil")
+        let view = bytes(#"{"type":"response","id":"2","seq":0,"payload":{"active_window_id":"w2","windows":[{"window_id":"w1","focused_block_id":"b1"},{"window_id":"w2","focused_block_id":"b2"}]}}"#)
+        expect(Pure.rexFocusedBlock(view), "b2", "focused block of the active window, not the first")
+        expect(Pure.rexFocusedBlock(bytes(#"{"type":"response","id":"2","seq":0,"payload":{"windows":[{"window_id":"w1","focused_block_id":"b1"}]}}"#)), nil,
+               "view without an active window -> nil")
+        expect(Pure.rexFocusedBlock(bytes(rexErr)), nil, "view: error response -> nil")
+        let process = bytes(#"{"type":"response","id":"3","seq":0,"payload":{"foreground":{"pid":9,"name":"claude","cwd":"/Users/a/dev/demo"},"ancestors":[{"pid":8,"name":"zsh","cwd":"/Users/a"},{"pid":7,"name":"login"}]}}"#)
+        expect(Pure.rexProcessCwd(process), "/Users/a/dev/demo", "foreground cwd")
+        let noFgCwd = bytes(#"{"type":"response","id":"3","seq":0,"payload":{"foreground":{"pid":9,"name":"sudo"},"ancestors":[{"pid":8,"name":"zsh","cwd":"/Users/a/dev"},{"pid":7,"name":"login"}]}}"#)
+        expect(Pure.rexProcessCwd(noFgCwd), "/Users/a/dev", "foreground without cwd -> nearest ancestor's")
+        expect(Pure.rexProcessCwd(bytes(#"{"type":"response","id":"3","seq":0,"payload":{"ancestors":[{"pid":7,"name":"login"}]}}"#)), nil,
+               "no cwd anywhere -> nil")
+        expect(Pure.rexProcessCwd(bytes(rexErr)), nil, "process: error response -> nil")
+
         // --- Moshi: herdr-core attach argv -> terminal address
         expect(Pure.herdrCoreAttachTerminal(["/x/herdr-core", "attach", "--history", "1000", "t6"]), "t6", "attach while typing")
         expect(Pure.herdrCoreAttachTerminal(["/x/herdr-core", "attach", "--observe", "--history", "1000", "t6"]), "t6", "attach --observe while watching")

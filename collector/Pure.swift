@@ -187,11 +187,7 @@ enum Pure {
         jsonLine(["id": id, "method": "pane.current", "params": [String: Any]()])
     }
 
-    private static func jsonLine(_ obj: [String: Any]) -> Data {
-        var data = try! JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys])
-        data.append(0x0A)
-        return data
-    }
+    private static func jsonLine(_ obj: [String: Any]) -> Data { Data(json(obj) + [0x0A]) }
 
     /// `result.pane.foreground_cwd` of the focused pane; falls back to `cwd`; nil on error responses.
     static func herdrForegroundCwd(_ response: Data) -> String? {
@@ -261,6 +257,126 @@ enum Pure {
               let result = obj["result"] as? [String: Any],
               let t = result["title"] as? String, !t.isEmpty else { return nil }
         return t
+    }
+
+    // MARK: Rex control API (WebSocket `rex.control.v1` on the server's Unix socket, API revision 24, verified 2026-11-29)
+
+    /// No `permessage-deflate` offer, so every server frame arrives uncompressed.
+    static func rexUpgradeRequest(key: String) -> [UInt8] {
+        Array(("GET /api/control HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+            + "Sec-WebSocket-Key: \(key)\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: rex.control.v1\r\n\r\n").utf8)
+    }
+
+    /// Whether the upgrade was accepted, and the head's length including its blank line; nil while incomplete.
+    static func httpHead(_ buf: [UInt8]) -> (accepted: Bool, length: Int)? {
+        guard let end = buf.firstRange(of: [0x0D, 0x0A, 0x0D, 0x0A] as [UInt8]) else { return nil }
+        return (String(decoding: buf[..<end.lowerBound], as: UTF8.self).hasPrefix("HTTP/1.1 101 "), end.upperBound)
+    }
+
+    struct WSFrame: Equatable {
+        var fin: Bool
+        var opcode: UInt8
+        var payload: [UInt8]
+    }
+
+    /// A client frame: always masked, as RFC 6455 requires.
+    static func wsClientFrame(opcode: UInt8, payload: [UInt8], mask: [UInt8]) -> [UInt8] {
+        var out: [UInt8] = [0x80 | opcode]
+        let n = payload.count
+        if n < 126 {
+            out.append(0x80 | UInt8(n))
+        } else if n <= 0xFFFF {
+            out += [0x80 | 126, UInt8(n >> 8), UInt8(n & 0xFF)]
+        } else {
+            out.append(0x80 | 127)
+            out += stride(from: 56, through: 0, by: -8).map { UInt8((UInt64(n) >> UInt64($0)) & 0xFF) }
+        }
+        out += mask
+        out += payload.enumerated().map { $0.element ^ mask[$0.offset % 4] }
+        return out
+    }
+
+    /// The first complete server frame in `buf` and the bytes it takes; nil while incomplete. A masked server
+    /// frame breaks RFC 6455 and also reads as incomplete, so the caller's deadline ends the exchange.
+    static func wsServerFrame(_ buf: [UInt8]) -> (frame: WSFrame, length: Int)? {
+        guard buf.count >= 2, buf[1] & 0x80 == 0 else { return nil }
+        var length = Int(buf[1] & 0x7F), offset = 2
+        if length == 126 {
+            guard buf.count >= 4 else { return nil }
+            length = Int(buf[2]) << 8 | Int(buf[3])
+            offset = 4
+        } else if length == 127 {
+            guard buf.count >= 10 else { return nil }
+            let n = buf[2..<10].reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
+            guard n <= UInt64(Int32.max) else { return nil }
+            length = Int(n)
+            offset = 10
+        }
+        guard buf.count >= offset + length else { return nil }
+        return (WSFrame(fin: buf[0] & 0x80 != 0, opcode: buf[0] & 0x0F, payload: Array(buf[offset..<offset + length])),
+                offset + length)
+    }
+
+    static func rexHello() -> [UInt8] {
+        json(["type": "hello", "api_revision": 24, "client": ["kind": "other", "name": "stint"]])
+    }
+
+    static func rexRequest(id: String, method: String, payload: [String: Any]) -> [UInt8] {
+        json(["type": "request", "id": id, "method": method, "payload": payload])
+    }
+
+    private static func json(_ obj: [String: Any]) -> [UInt8] {
+        Array(try! JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]))
+    }
+
+    static func rexWelcomed(_ message: [UInt8]) -> Bool {
+        guard let obj = jsonObject(message) else { return false }
+        return obj["type"] as? String == "welcome" && obj["protocol"] as? String == "rex.control.v1"
+    }
+
+    /// The id of a response; nil for the welcome, events and anything else.
+    static func rexResponseId(_ message: [UInt8]) -> String? {
+        guard let obj = jsonObject(message), obj["type"] as? String == "response" else { return nil }
+        return obj["id"] as? String
+    }
+
+    private static func rexPayload(_ response: [UInt8]) -> [String: Any]? {
+        jsonObject(response)?["payload"] as? [String: Any]
+    }
+
+    private static func jsonObject(_ bytes: [UInt8]) -> [String: Any]? {
+        try? JSONSerialization.jsonObject(with: Data(bytes)) as? [String: Any]
+    }
+
+    /// Rex.app titles its window "<pane title> - <session label>", and the server cannot say which session the
+    /// app shows, so the title picks it. nil unless exactly one session label ends the title: two matching
+    /// labels, a Settings window or a session on another host all leave the pick unknown.
+    static func rexSession(forWindowTitle title: String, in attachAllResponse: [UInt8]) -> String? {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let sessions = rexPayload(attachAllResponse)?["sessions"] as? [[String: Any]] else { return nil }
+        let matches = sessions.compactMap { s -> String? in
+            guard let id = s["session_id"] as? String, let label = s["label"] as? String, !label.isEmpty,
+                  title.hasSuffix(" - " + label) else { return nil }
+            return id
+        }
+        return matches.count == 1 ? matches[0] : nil
+    }
+
+    /// The focused block of the session's active window, the pane that receives typing.
+    static func rexFocusedBlock(_ viewResponse: [UInt8]) -> String? {
+        guard let view = rexPayload(viewResponse), let active = view["active_window_id"] as? String,
+              let windows = view["windows"] as? [[String: Any]],
+              let window = windows.first(where: { $0["window_id"] as? String == active }),
+              let block = window["focused_block_id"] as? String, !block.isEmpty else { return nil }
+        return block
+    }
+
+    /// The foreground process's cwd, else the nearest ancestor's: the root-owned `login` at the top has none.
+    static func rexProcessCwd(_ processResponse: [UInt8]) -> String? {
+        guard let p = rexPayload(processResponse) else { return nil }
+        var chain = p["ancestors"] as? [[String: Any]] ?? []
+        if let foreground = p["foreground"] as? [String: Any] { chain.insert(foreground, at: 0) }
+        return chain.lazy.compactMap { $0["cwd"] as? String }.first { !$0.isEmpty }
     }
 
     // MARK: remote input (herdr client tty atime) vs HID idle
