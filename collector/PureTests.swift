@@ -144,7 +144,7 @@ enum PureTests {
         expect(small?.length, 4, "server frame: stops at the frame's end")
         let long = Pure.wsServerFrame([0x01, 0x7E, 0x00, 0x7E] + [UInt8](repeating: 0x61, count: 126))
         expect(long?.frame, Pure.WSFrame(fin: false, opcode: 0x1, payload: [UInt8](repeating: 0x61, count: 126)),
-               "server frame: 16-bit length, first fragment")
+               "server frame: 16-bit length, fin bit clear")
         expect(long?.length, 130, "server frame: 16-bit length taken")
         expect(Pure.wsServerFrame([0x81, 0x05, 0x61])?.length, nil, "server frame: incomplete -> nil")
         expect(Pure.wsServerFrame([0x81, 0x81, 0, 0, 0, 0, 0x61])?.length, nil, "server frame: masked -> nil")
@@ -164,6 +164,7 @@ enum PureTests {
         expect(Pure.rexResponseId(bytes(#"{"type":"event","id":"2","seq":4,"event":{}}"#)), nil, "event is no response")
         let sessions = bytes(#"{"type":"response","id":"1","seq":0,"payload":{"sessions":[{"session_id":"s1","label":"demo"},{"session_id":"s2","label":"lunar-demo"},{"session_id":"s3","label":"notes"}]}}"#)
         expect(Pure.rexSession(forWindowTitle: "Claude Code - notes", in: sessions), "s3", "session from the title's label")
+        expect(Pure.rexSession(forWindowTitle: "git log - notes - demo", in: sessions), "s1", "only the label at the end counts")
         expect(Pure.rexSession(forWindowTitle: "zsh ~ - lunar-demo", in: sessions), "s2", "label needs the ' - ' separator: demo does not match lunar-demo")
         expect(Pure.rexSession(forWindowTitle: "Settings - Themes", in: sessions), nil, "no label matches -> nil")
         let twins = bytes(#"{"type":"response","id":"1","seq":0,"payload":{"sessions":[{"session_id":"s1","label":"demo"},{"session_id":"s2","label":"demo"}]}}"#)

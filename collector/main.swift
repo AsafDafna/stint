@@ -761,7 +761,7 @@ enum Rex {
             return nil
         }
         let result = body(call)
-        _ = sendFrame(0x8, [])
+        _ = sendFrame(0x8, [0x03, 0xE8])   // status 1000; an empty close makes the Rex server log a warning per sample
         return result
     }
 }
