@@ -314,7 +314,7 @@ func TestRunPipelineEndToEnd(t *testing.T) {
 func TestRunRefusesUnknownSchemaButRecordsHealth(t *testing.T) {
 	e := newEnv(t)
 	sq, _ := db.Open(e.dbPath)
-	db.SetMeta(sq, "schema_version", "5")
+	db.SetMeta(sq, "schema_version", "6")
 	sq.Close()
 	now := time.Date(2026, 9, 16, 10, 0, 0, 0, e.loc)
 	code, _, errs := e.exec(t, now, "run")

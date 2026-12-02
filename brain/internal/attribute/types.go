@@ -42,6 +42,8 @@ type Sample struct {
 	CWD     string
 	IdleS   int64
 	CallApp string
+	Space   string
+	Profile string
 }
 
 // Interval is one intervals row: [From, To) belongs to Project.

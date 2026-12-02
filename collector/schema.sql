@@ -2,7 +2,7 @@
 -- Contract with the brain:
 --   samples.rowid  : stable ingest watermark (INTEGER PRIMARY KEY aliases rowid, survives VACUUM)
 --   samples.ts     : unix epoch seconds, UTC
---   meta.schema_version : "4"; the brain refuses unknown versions
+--   meta.schema_version : "5"; the brain refuses unknown versions
 --   meta keys written by the brain (the collector never touches them):
 --     watermark_rowid   : last samples.id ingested; the next run resumes from it
 --     health            : "ok" or a short problem string, written every run
@@ -17,6 +17,7 @@
 --   samples.call_app: every process holding the mic, each resolved to its top-most ancestor bundle id below launchd
 --                     (".helper*" suffixes stripped), deduplicated, comma-joined in enumeration order; none -> NULL.
 --                     The brain matches ANY element against its call_apps allowlist.
+--   samples.space / samples.profile : the front Search window's space and profile names, set only on Search samples that carry a URL; NULL otherwise.
 --   samples.idle_s  : the collector writes a row when idle crosses 300 s; the brain's idle_minutes*60 must equal 300
 --                     (a different value is only seen at the next heartbeat, i.e. up to 60 s late).
 --   meta.projects   : sorted, comma-joined project names from rules.toml, written by the brain every run;
@@ -46,7 +47,9 @@ CREATE TABLE IF NOT EXISTS samples (
   url      TEXT,
   cwd      TEXT,
   idle_s   INTEGER,
-  call_app TEXT
+  call_app TEXT,
+  space    TEXT,
+  profile  TEXT
 );
 CREATE INDEX IF NOT EXISTS samples_ts ON samples(ts);
 
@@ -106,4 +109,4 @@ CREATE TABLE IF NOT EXISTS stretches (
   rules_error    TEXT                   -- why the last apply attempt failed; NULL when fine
 );
 
-INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', '4');
+INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', '5');

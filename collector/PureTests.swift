@@ -497,7 +497,7 @@ enum PureTests {
         }
         expect(scalar("SELECT group_concat(name, ',') FROM (SELECT name FROM sqlite_master WHERE type='table' ORDER BY name)"),
                "calls,intervals,meta,notified,samples,stretches,totals", "all seven tables exist")
-        expect(scalar("SELECT value FROM meta WHERE key='schema_version'"), "4", "schema_version = 4")
+        expect(scalar("SELECT value FROM meta WHERE key='schema_version'"), "5", "schema_version = 5")
         expect(sqlite3_exec(db, "INSERT INTO samples(ts,kind) VALUES (1,'bogus')", nil, nil, nil), SQLITE_CONSTRAINT, "kind CHECK rejects unknown kinds")
         expect(sqlite3_exec(db, "INSERT INTO samples(ts,kind,app) VALUES (1,'sample','a'),(2,'heartbeat','a'),(3,'term',NULL)", nil, nil, nil), SQLITE_OK, "valid kinds insert")
         expect(scalar("SELECT max(rowid) FROM samples"), "3", "rowid is addressable for the brain watermark")
@@ -531,7 +531,7 @@ enum PureTests {
         expect(sqlite3_exec(m, "UPDATE calls SET decision='maybe' WHERE from_ts=10", nil, nil, nil), SQLITE_CONSTRAINT, "unknown decisions still rejected")
         expect(Pure.callsNeedsV4Rebuild(createSQL: scalarIn(m, "SELECT sql FROM sqlite_master WHERE name='calls'")), false, "second open: no rebuild")
         expect(Pure.callsNeedsV4Rebuild(createSQL: nil), false, "fresh database: schema.sql creates the table")
-        expect(scalarIn(m, "SELECT value FROM meta WHERE key='schema_version'"), "4", "schema version 4")
+        expect(scalarIn(m, "SELECT value FROM meta WHERE key='schema_version'"), "5", "schema version 5")
         sqlite3_close(m)
 
         print("\(checks - failures)/\(checks) checks passed")
