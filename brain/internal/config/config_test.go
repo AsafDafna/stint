@@ -104,6 +104,13 @@ func TestParseErrors(t *testing.T) {
 		{"subproject starting with a dash", valid + "\n[[rules]]\nproject = \"phd\"\napp = \"x\"\nsubproject = \"-a\"\n", "rules[2]: subproject"},
 		{"subproject of 41 characters", valid + "\n[[rules]]\nproject = \"phd\"\napp = \"x\"\nsubproject = \"" + strings.Repeat("a", 41) + "\"\n", "rules[2]: subproject"},
 		{"ntfy_topic with slash", strings.Replace(valid, "abcdefghijklmnopqrstuvwxyz", "stint/topic", 1), "settings.ntfy_topic"},
+		{"space without profile", valid + "\n[[rules]]\nproject = \"phd\"\nspace = \"Home\"\n", "rules[2]: space needs profile"},
+		{"profile with app", valid + "\n[[rules]]\nproject = \"phd\"\nprofile = \"Work\"\napp = \"x\"\n", "rules[2]: a profile rule cannot also have app, title_regex, url_regex or cwd_prefix"},
+		{"profile with url_regex", valid + "\n[[rules]]\nproject = \"phd\"\nprofile = \"Work\"\nurl_regex = \"x\"\n", "rules[2]: a profile rule cannot also have app, title_regex, url_regex or cwd_prefix"},
+		{"profile with title_regex", valid + "\n[[rules]]\nproject = \"phd\"\nprofile = \"Work\"\ntitle_regex = \"x\"\n", "rules[2]: a profile rule cannot also have app, title_regex, url_regex or cwd_prefix"},
+		{"profile with cwd_prefix", valid + "\n[[rules]]\nproject = \"phd\"\nprofile = \"Work\"\ncwd_prefix = \"~/x\"\n", "rules[2]: a profile rule cannot also have app, title_regex, url_regex or cwd_prefix"},
+		{"two undated rules with the same profile", valid + "\n[[rules]]\nproject = \"phd\"\nprofile = \"Work\"\n\n[[rules]]\nproject = \"phd\"\nprofile = \"Work\"\n", "rules[2] and rules[3]: same profile and space can match the same day; give them from/until days that do not overlap"},
+		{"touching dated windows overlap because until is inclusive", valid + "\n[[rules]]\nproject = \"phd\"\nprofile = \"Work\"\nfrom = \"2026-11-01\"\nuntil = \"2026-11-10\"\n\n[[rules]]\nproject = \"phd\"\nprofile = \"Work\"\nfrom = \"2026-11-10\"\nuntil = \"2026-11-20\"\n", "rules[2] and rules[3]: same profile and space can match the same day; give them from/until days that do not overlap"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -322,5 +329,22 @@ func TestParseRuleSubproject(t *testing.T) {
 	}
 	if cfg.Rules[2].Subproject != "budget-tracker" || cfg.Rules[3].Subproject != long || cfg.Rules[0].Subproject != "" {
 		t.Fatalf("subprojects: %q %q %q", cfg.Rules[2].Subproject, cfg.Rules[3].Subproject, cfg.Rules[0].Subproject)
+	}
+}
+
+func TestProfileRulesThatLoad(t *testing.T) {
+	cases := []struct{ name, rules string }{
+		{"profile alone", "profile = \"Work\"\n"},
+		{"profile, space, subproject and from", "profile = \"Work\"\nspace = \"Clients\"\nsubproject = \"site\"\nfrom = \"2026-11-01\"\n"},
+		{"undated and dated rule with the same profile", "profile = \"Work\"\n\n[[rules]]\nproject = \"phd\"\nprofile = \"Work\"\nfrom = \"2026-11-01\"\n"},
+		{"same profile, different spaces", "profile = \"Work\"\nspace = \"Clients\"\n\n[[rules]]\nproject = \"phd\"\nprofile = \"Work\"\nspace = \"Home\"\n"},
+		{"same names, dated windows that do not overlap", "profile = \"Work\"\nfrom = \"2026-11-01\"\nuntil = \"2026-11-09\"\n\n[[rules]]\nproject = \"phd\"\nprofile = \"Work\"\nfrom = \"2026-11-10\"\nuntil = \"2026-11-20\"\n"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if _, err := Parse([]byte(valid+"\n[[rules]]\nproject = \"phd\"\n"+c.rules), "/Users/me"); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
