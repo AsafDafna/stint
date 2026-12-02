@@ -41,10 +41,10 @@ A rules file without `profile` or `space` keys books exactly as today.
 - A profile rule carries only `project`, `subproject`, `from`, `until` besides `profile` and `space`; no `app`,
   `title_regex`, `url_regex` or `cwd_prefix`. This keeps the two tiers apart.
 - Names match exactly, case-sensitive, as Search reports them.
-- Ties are a rules-file error: two profile rules of the same rank with the same names whose day windows
-  overlap (an undated rule overlaps every window) fail the load, and the error names both rules. A broken
-  rules file already stops every run and shows in health, so the owner sees it. To correct past days, split
-  the windows (`until` on one, `from` on the other).
+- Within one rank, a dated rule beats an undated rule with the same names, so a one-rule correction of past
+  days still works. Two rules that can still both match (same rank, same names, both undated, or dated with
+  overlapping windows) are a rules-file error that names both rules. A broken rules file stops every run: any
+  `stint` command prints the error at once, `brain.err.log` holds it, and the menu bar warns after 30 min.
 - `intervals.rule_id` stays the rule's index in the file.
 
 ## Design
@@ -52,18 +52,20 @@ A rules file without `profile` or `space` keys books exactly as today.
 ### Collector
 
 - `schema.sql`: `samples` gets `space TEXT` and `profile TEXT`; `schema_version` becomes `"5"`. The contract
-  comment says: set only on Search samples whose front window has a current tab, NULL otherwise.
+  comment says: set only on Search samples that carry a URL, NULL otherwise; an empty name is stored as NULL.
+  The columns go after `call_app`, so a migrated table and a new one have the same column order.
 - Migration on open, before `Schema.sql` runs: add each missing column with `ALTER TABLE samples ADD COLUMN`,
-  found with `PRAGMA table_info(samples)`, in the same way as the existing calls v4 rebuild. A failure is a
-  `migrate:` error and the store closes. A new database gets the columns from `CREATE TABLE`.
-- Fetch: Search's script reads the URL, the space and the profile in one run. One cache entry holds all three
-  with the existing 15 s TTL, so the three always come from the same moment. No current tab (private or
-  tab-less window) gives nil for all three, as the `INCOGNITO` path does today. Use the raw codes
-  `«class wSpc»` and `«class wPrf»`: the word `space` clashes with an AppleScript constant. Wavebox and
-  Chrome give nil space and profile.
-- Apple Events: a fetch sends at most three today (about 3 s worst case, `main.swift` comment). Keep the
-  normal path to the fewest events Search allows (probe `properties of w` first), at most five, and update
-  the documented worst case.
+  found with `PRAGMA table_info(samples)`, in the same way as the existing calls v4 rebuild. When `samples`
+  does not exist yet (a new database), nothing runs and `CREATE TABLE` makes the columns. A failure is a
+  `migrate:` error and the store closes.
+- Fetch: the URL path stays as today. After it reads the URL, Search's script reads both names with one
+  `properties of w` (a live probe returned both), inside its own `try`. Use the raw codes `«class wSpc»` and
+  `«class wPrf»`: the word `space` clashes with an AppleScript constant. A failure of that read gives nil
+  names, keeps the URL, starts no backoff and is logged once per collector run. Names come only with a URL:
+  no current tab or an empty URL gives nil for all three, as today. One cache entry holds the three values
+  with the existing 15 s TTL, so they always come from the same moment. Wavebox and Chrome give nil names.
+- Apple Events: the worst case goes from three events (about 3 s, `main.swift` comment) to four (about 4 s).
+  Update that comment.
 - `Sample` gets `space` and `profile`. `writeKind` writes a new row when either changes. The INSERT binds them,
   and `--dump` prints them.
 - `Info.plist`: the Automation text also names the profile and space names.
@@ -80,39 +82,42 @@ A rules file without `profile` or `space` keys books exactly as today.
   1. Rules without `profile`, in file order, first match wins (today's loop, unchanged).
   2. If none matched: rules whose `profile` equals the sample's profile (NULL never matches), whose `space`
      is unset or equals the sample's space, and whose day window holds the sample. A rule with `space` beats
-     one without. The load-time tie check makes the pick unique.
+     one without; within a rank, a dated rule beats an undated one. The load-time tie check makes the pick
+     unique.
 - `stint explain` prints the profile and space of a sample; `describeRule` prints `profile=` and `space=`.
-- `rulesfile.has`: a learned rule equals only a rule with no `profile` and no `space`.
-- `README.md` Configuration: the two keys, the two tiers, the tie error, names frozen at sample time.
-  `rules.example.toml`: one commented example with made-up names.
+- `README.md` Configuration: the two keys, the two tiers, dated-beats-undated (it replaces "put it above"
+  for profile rules), the tie error, names frozen at sample time, and that any `stint` command shows a load
+  error at once after an edit. `rules.example.toml`: one commented example with made-up names.
 
 ### Consequences
 
 - A learned host rule (the pop-up's "always") is a site rule, so it beats every profile rule in every profile.
-- Names are frozen at sample time. After a rename, update the rule; samples taken before keep the old name,
-  also in a recompute.
+- Names are frozen at sample time. After a rename, add a rule for the new name and keep the old one: samples
+  taken before keep the old name, also in a recompute, so an edited rule would unbook those days.
 - New rules reach back only to the day the new collector started, through `stint recompute --since`.
 - Private tabs and the no-URL gaps carry over, as today.
 
 ## Rollout
 
-1. Build the collector and the brain from the merged branch.
-2. With the owner's yes: restart the collector (schema 5), then install the new brain right away. One
-   schema-mismatch health push can come between the two steps (README "Rebuild after a code change").
-3. Only then add profile rules: an old brain rejects the unknown keys and stops every run.
-4. Check: `stint explain` on a fresh Search sample shows the profile, the space and the matched rule.
+1. After the merge and the owner's yes, the session follows README "Rebuild after a code change": stop,
+   rebuild and restart the collector (schema 5), then run `brain/build.sh` at once. Both build scripts
+   install, so nothing is built before the yes. One schema-mismatch health push can come between the steps.
+2. Only then add profile rules: an old brain rejects the unknown keys and stops every run.
+3. Check: `stint explain` on a fresh Search sample shows the profile, the space and the matched rule. This is
+   also how the owner reads the exact names before writing a rule.
 
 ## Tests
 
 Load the `test-audit` skill before writing them.
 
-- Go: the two tiers and the rank, NULL names, date windows, a site rule beating a profile rule; validation
-  (space without profile, mixed conditions, ties); a file without the new keys books as before; the columns
-  round-trip through `db`; `rulesfile.has`.
+- Go: the two tiers and the rank, dated beating undated, NULL names, a site rule beating a profile rule;
+  validation (space without profile, mixed conditions, ties); a file without the new keys books as before;
+  the columns round-trip through `db`.
 - Swift `PureTests`: `writeKind` on a space or profile change; `schema_version` 5; the migration adds the
-  columns to a version-4 database once and is a no-op on the next open; parsing the fetch result.
+  columns to a version-4 database once, is a no-op on the next open, and skips a new database; parsing the
+  fetch result, including a failed name read that keeps the URL.
 
 ## Left to the builder
 
-- How the script packs the three values, and the exact event count.
+- How the script packs the three values.
 - Error texts.
