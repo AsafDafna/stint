@@ -19,7 +19,8 @@ profile, so the profile and the space name the project directly.
 - The stretch pop-up does not offer "always this space"; its rows stay by host. Possible later.
 - No backfill: samples written before the new collector have no profile or space.
 - No fix for Search time without a URL (a front window with no current tab, a private tab, an Apple Event
-  time-out). The profile and space have the same gaps.
+  time-out). The profile and space have the same gaps. Search's small window (a link from another app) gets
+  its page, space and profile from an agreed upstream Search change; stint needs no change for it.
 - No sub-project taken from the space name. A rule names its sub-project with `subproject`.
 
 ## Anti-goal
