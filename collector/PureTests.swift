@@ -42,6 +42,12 @@ enum PureTests {
         expect(Pure.writeKind(lastWritten: base, current: c), "sample", "cwd change to nil")
         var k = base; k.ts = 1005; k.callApp = "us.zoom.xos"
         expect(Pure.writeKind(lastWritten: base, current: k), "sample", "call_app change")
+        var sp = base; sp.ts = 1005; sp.space = "Clients"
+        expect(Pure.writeKind(lastWritten: base, current: sp), "sample", "space change alone")
+        var pr = base; pr.ts = 1005; pr.profile = "Work"
+        expect(Pure.writeKind(lastWritten: base, current: pr), "sample", "profile change alone")
+        var same = sp; same.ts = 1005
+        expect(Pure.writeKind(lastWritten: sp, current: same), nil, "same space and profile -> nothing")
         var i1 = base; i1.ts = 1005; i1.idleS = 299
         expect(Pure.writeKind(lastWritten: base, current: i1), nil, "idle below threshold is not a change")
         var i2 = base; i2.ts = 1005; i2.idleS = 300
@@ -306,8 +312,21 @@ enum PureTests {
         expect(Pure.normalizeCallApp("com.google.Chrome.helper.renderer"), "com.google.Chrome", ".helper.renderer stripped")
 
         // --- --dump JSON
-        let js = Pure.sampleJSON(Sample(ts: 1, kind: "sample", app: "a", title: nil, url: nil, cwd: "/x", idleS: 2, callApp: nil))
-        expect(js, #"{"app":"a","call_app":null,"cwd":"\/x","idle_s":2,"kind":"sample","title":null,"ts":1,"url":null}"#, "dump JSON shape")
+        let js = Pure.sampleJSON(Sample(ts: 1, kind: "sample", app: "a", title: nil, url: nil, cwd: "/x", idleS: 2, callApp: nil, space: nil, profile: "Work"))
+        expect(js, #"{"app":"a","call_app":null,"cwd":"\/x","idle_s":2,"kind":"sample","profile":"Work","space":null,"title":null,"ts":1,"url":null}"#, "dump JSON shape")
+
+        // --- Search profile and space read
+        let us = Pure.searchFieldSeparator
+        func raw(_ f: String...) -> String { f.joined(separator: String(us)) }
+        let twoNames = Pure.parseSearchRead(raw("https://a.example/", "Clients", "Work", ""))
+        expect(twoNames?.read, BrowserRead(url: "https://a.example/", space: "Clients", profile: "Work"), "search read with both names")
+        expect(twoNames!.nameError, String?.none, "no name error")
+        let named = Pure.parseSearchRead(raw("https://a.example/", "", "", "-1728:Can't get"))
+        expect(named?.read, BrowserRead(url: "https://a.example/", space: nil, profile: nil), "name error keeps the url")
+        expect(named!.nameError, "-1728:Can't get", "name error text")
+        expect(Pure.parseSearchRead(raw("https://a.example/", " ", "Work", ""))!.read.space, String?.none, "whitespace-only name -> nil")
+        expect(Pure.parseSearchRead(raw("", "Clients", "Work", "")) == nil, true, "empty url -> nil")
+        expect(Pure.parseSearchRead("https://a.example/") == nil, true, "not four fields -> nil")
 
         // --- meeting pop-up: breakdown parsing, tolerant of missing keys and garbage
         let bd = Pure.parseBreakdown(#"[{"project":"personal-dev","subproject":"stint","seconds":1860},{"project":"acme","seconds":840},{"project":"meeting","seconds":720,"extra":1}]"#)
@@ -533,6 +552,34 @@ enum PureTests {
         expect(Pure.callsNeedsV4Rebuild(createSQL: nil), false, "fresh database: schema.sql creates the table")
         expect(scalarIn(m, "SELECT value FROM meta WHERE key='schema_version'"), "5", "schema version 5")
         sqlite3_close(m)
+
+        // --- schema 5: space and profile are added to a version-4 samples table
+        expect(Pure.samplesV5Migration(columns: []) == nil, true, "no samples table yet: nothing to alter")
+        var v4: OpaquePointer?
+        expect(sqlite3_open_v2(":memory:", &v4, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil), SQLITE_OK, "open v4 db")
+        let v4sql = """
+        CREATE TABLE samples (id INTEGER PRIMARY KEY, ts INTEGER NOT NULL,
+          kind TEXT NOT NULL CHECK (kind IN ('sample','heartbeat','sleep','wake','resign','active','term')),
+          app TEXT, title TEXT, url TEXT, cwd TEXT, idle_s INTEGER, call_app TEXT);
+        INSERT INTO samples(ts,kind,app) VALUES (7,'sample','a');
+        """
+        expect(sqlite3_exec(v4, v4sql, nil, nil, nil), SQLITE_OK, "v4 samples table with a row")
+        func columnNames(_ h: OpaquePointer?) -> [String] {
+            var stmt: OpaquePointer?
+            sqlite3_prepare_v2(h, Pure.samplesColumnsSQL, -1, &stmt, nil)
+            defer { sqlite3_finalize(stmt) }
+            var names: [String] = []
+            while sqlite3_step(stmt) == SQLITE_ROW, let c = sqlite3_column_text(stmt, 0) { names.append(String(cString: c)) }
+            return names
+        }
+        let alter = Pure.samplesV5Migration(columns: columnNames(v4))
+        expect(alter != nil, true, "v4 table needs the migration")
+        expect(sqlite3_exec(v4, alter ?? "", nil, nil, nil), SQLITE_OK, "migration runs")
+        expect(sqlite3_exec(v4, Schema.sql, nil, nil, nil), SQLITE_OK, "schema applies after the migration")
+        expect(scalarIn(v4, "SELECT ts||'|'||app||'|'||COALESCE(space,'-')||'|'||COALESCE(profile,'-') FROM samples"), "7|a|-|-", "row survives with NULL space and profile")
+        expect(Pure.samplesV5Migration(columns: columnNames(v4)) == nil, true, "second open: no migration")
+        expect(Pure.samplesV5Migration(columns: ["id", "ts", "profile"]), "ALTER TABLE samples ADD COLUMN space TEXT;", "only the missing column is added")
+        sqlite3_close(v4)
 
         print("\(checks - failures)/\(checks) checks passed")
         exit(failures == 0 ? 0 : 1)
