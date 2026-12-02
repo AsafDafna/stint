@@ -1029,9 +1029,9 @@ final class Collector {
         }
         let rawTitle = front.flatMap { Sensors.focusedWindowTitle(pid: $0.processIdentifier) }
         let title = Pure.normalizeTitle(rawTitle)
-        var url: String?, space: String?, profile: String?
-        if let a = app, Bundles.browsers.contains(a), let read = browser.read(for: a) {
-            (url, space, profile) = (read.url, read.space, read.profile)
+        var read: BrowserRead?
+        if let a = app, Bundles.browsers.contains(a) {
+            read = browser.read(for: a)
         }
         var cwd: String?
         if let a = app, Bundles.herdrHosts.contains(a) {
@@ -1044,8 +1044,8 @@ final class Collector {
         } else if let a = app, Bundles.terminals.contains(a) {
             cwd = Sensors.cwdFromHookFiles()
         }
-        return Sample(ts: nowTs(), kind: "sample", app: app, title: title, url: url, cwd: cwd,
-                      idleS: idle, callApp: Sensors.callApp(), space: space, profile: profile)
+        return Sample(ts: nowTs(), kind: "sample", app: app, title: title, url: read?.url, cwd: cwd,
+                      idleS: idle, callApp: Sensors.callApp(), space: read?.space, profile: read?.profile)
     }
 
     private func tick() {

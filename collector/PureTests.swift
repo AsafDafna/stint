@@ -316,14 +316,13 @@ enum PureTests {
         expect(js, #"{"app":"a","call_app":null,"cwd":"\/x","idle_s":2,"kind":"sample","profile":"Work","space":null,"title":null,"ts":1,"url":null}"#, "dump JSON shape")
 
         // --- Search profile and space read
-        let us = Pure.searchFieldSeparator
-        func raw(_ f: String...) -> String { f.joined(separator: String(us)) }
+        func raw(_ f: String...) -> String { f.joined(separator: String(Pure.searchFieldSeparator)) }
         let twoNames = Pure.parseSearchRead(raw("https://a.example/", "Clients", "Work", ""))
         expect(twoNames?.read, BrowserRead(url: "https://a.example/", space: "Clients", profile: "Work"), "search read with both names")
         expect(twoNames!.nameError, String?.none, "no name error")
-        let named = Pure.parseSearchRead(raw("https://a.example/", "", "", "-1728:Can't get"))
-        expect(named?.read, BrowserRead(url: "https://a.example/", space: nil, profile: nil), "name error keeps the url")
-        expect(named!.nameError, "-1728:Can't get", "name error text")
+        let failedNames = Pure.parseSearchRead(raw("https://a.example/", "", "", "-1728:Can't get"))
+        expect(failedNames?.read, BrowserRead(url: "https://a.example/", space: nil, profile: nil), "name error keeps the url")
+        expect(failedNames!.nameError, "-1728:Can't get", "name error text")
         expect(Pure.parseSearchRead(raw("https://a.example/", " ", "Work", ""))!.read.space, String?.none, "whitespace-only name -> nil")
         expect(Pure.parseSearchRead(raw("", "Clients", "Work", "")) == nil, true, "empty url -> nil")
         expect(Pure.parseSearchRead("https://a.example/") == nil, true, "not four fields -> nil")

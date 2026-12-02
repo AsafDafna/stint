@@ -57,6 +57,9 @@ type Rule struct {
 	End     time.Time      `toml:"-"` // local midnight after Until, exclusive; zero when unset
 }
 
+// Dated reports whether the rule has a from or until day.
+func (r Rule) Dated() bool { return !r.Start.IsZero() || !r.End.IsZero() }
+
 // Config is the validated rules file plus values derived from it.
 type Config struct {
 	Settings Settings           `toml:"settings"`
@@ -192,10 +195,11 @@ func (c *Config) validate() error {
 		if r.Space != "" && r.Profile == "" {
 			return fmt.Errorf("rules[%d]: space needs profile", i)
 		}
-		if r.App == "" && r.TitleRegex == "" && r.URLRegex == "" && r.CWDPrefix == "" && r.Profile == "" {
+		siteCondition := r.App != "" || r.TitleRegex != "" || r.URLRegex != "" || r.CWDPrefix != ""
+		if !siteCondition && r.Profile == "" {
 			return fmt.Errorf("rules[%d]: needs at least one of app, title_regex, url_regex, cwd_prefix, profile", i)
 		}
-		if r.Profile != "" && (r.App != "" || r.TitleRegex != "" || r.URLRegex != "" || r.CWDPrefix != "") {
+		if siteCondition && r.Profile != "" {
 			return fmt.Errorf("rules[%d]: a profile rule cannot also have app, title_regex, url_regex or cwd_prefix", i)
 		}
 		if r.Subproject != "" && !SubprojectRE.MatchString(r.Subproject) {
@@ -235,7 +239,7 @@ func (c *Config) validate() error {
 			continue
 		}
 		for j := i + 1; j < len(c.Rules); j++ {
-			if b := c.Rules[j]; a.Profile == b.Profile && a.Space == b.Space && sameDays(a, b) {
+			if b := c.Rules[j]; a.Profile == b.Profile && a.Space == b.Space && canTie(a, b) {
 				return fmt.Errorf("rules[%d] and rules[%d]: same profile and space can match the same day; give them from/until days that do not overlap", i, j)
 			}
 		}
@@ -243,11 +247,10 @@ func (c *Config) validate() error {
 	return nil
 }
 
-// sameDays reports whether two rules can match the same day. An undated rule
-// loses to a dated one at match time, so that pair is not a tie.
-func sameDays(a, b Rule) bool {
-	aDated, bDated := a.From != "" || a.Until != "", b.From != "" || b.Until != ""
-	if aDated != bDated {
+// canTie reports whether two rules with the same names can both win on one day. An undated
+// rule loses to a dated one at match time, so that pair never ties.
+func canTie(a, b Rule) bool {
+	if a.Dated() != b.Dated() {
 		return false
 	}
 	return (a.End.IsZero() || b.Start.Before(a.End)) && (b.End.IsZero() || a.Start.Before(b.End))

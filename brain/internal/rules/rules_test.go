@@ -178,10 +178,7 @@ until = "2026-11-08"
 // November is DST-free in Asia/Jerusalem (UTC+2), and near local midnight the UTC date is
 // the other day, so these cases show that the local date decides.
 func TestMatchDateWindow(t *testing.T) {
-	cfg, err := config.Parse([]byte(datedTOML), "/Users/me")
-	if err != nil {
-		t.Fatal(err)
-	}
+	cfg := parse(t, datedTOML)
 	m := New(cfg)
 	at := func(day, hour, min, sec int) int64 {
 		return time.Date(2026, 11, day, hour, min, sec, 0, cfg.Location).Unix()
@@ -204,10 +201,7 @@ func TestMatchDateWindow(t *testing.T) {
 }
 
 func TestMatchFixedSubproject(t *testing.T) {
-	cfg, err := config.Parse([]byte(rulesTOML+"\n[[rules]]\nproject = \"personal-dev\"\nurl_regex = 'grok\\.com'\nsubproject = \"budget-tracker\"\n"), "/Users/me")
-	if err != nil {
-		t.Fatal(err)
-	}
+	cfg := parse(t, rulesTOML+"\n[[rules]]\nproject = \"personal-dev\"\nurl_regex = 'grok\\.com'\nsubproject = \"budget-tracker\"\n")
 	got, ok := New(cfg).Match(Fields{App: "com.google.Chrome", URL: "https://grok.com/c/1"})
 	if !ok || got != (Match{"personal-dev", "budget-tracker", 6}) {
 		t.Fatalf("got %+v ok=%v", got, ok)

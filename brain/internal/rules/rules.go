@@ -87,7 +87,7 @@ func (m *Matcher) matchProfile(f Fields) (Match, bool) {
 		if r.Space != "" {
 			rank += 2
 		}
-		if !r.Start.IsZero() || !r.End.IsZero() {
+		if r.Dated() {
 			rank++
 		}
 		if rank > bestRank {
