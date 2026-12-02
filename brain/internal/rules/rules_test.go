@@ -251,6 +251,17 @@ until = "2026-11-30"
 [[rules]]
 project = "home"
 url_regex = 'bank\.example'
+
+[[rules]]
+project = "home"
+profile = "Lab"
+from = "2026-11-01"
+until = "2026-11-30"
+
+[[rules]]
+project = "clients"
+profile = "Lab"
+space = "Clients"
 `
 
 const (
@@ -271,6 +282,7 @@ func TestProfileRules(t *testing.T) {
 		{"case differs", Fields{App: searchApp, URL: docsPage, Profile: "work"}, Match{}, false},
 		{"dated beats undated: inside the window", Fields{App: searchApp, URL: docsPage, Profile: "Home", TS: nov}, Match{"clients", "", 4}, true},
 		{"dated beats undated: after the window", Fields{App: searchApp, URL: docsPage, Profile: "Home", TS: dec}, Match{"home", "", 3}, true},
+		{"space outranks a dated profile-only rule", Fields{App: searchApp, URL: docsPage, Profile: "Lab", Space: "Clients", TS: nov}, Match{"clients", "", 7}, true},
 	})
 }
 
