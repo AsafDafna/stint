@@ -124,8 +124,9 @@ func CallKey(callApp string) string {
 	return strings.Join(ids, ",")
 }
 
-func fields(s Sample) rules.Fields {
-	return rules.Fields{App: s.App, Title: s.Title, URL: s.URL, CWD: s.CWD, TS: s.TS}
+// RuleFields is the one place a sample becomes the facts a rule looks at.
+func RuleFields(s Sample) rules.Fields {
+	return rules.Fields{App: s.App, Title: s.Title, URL: s.URL, CWD: s.CWD, Profile: s.Profile, Space: s.Space, TS: s.TS}
 }
 
 // decisionFor finds the decision whose half-open span [FromTS, ToTS) contains from: a

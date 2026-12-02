@@ -12,7 +12,6 @@ import (
 	"stint/internal/ingest"
 	"stint/internal/localday"
 	"stint/internal/report"
-	"stint/internal/rules"
 )
 
 const explainTopN = 10
@@ -92,7 +91,7 @@ func (a *app) explainAt(t time.Time) error {
 		fmt.Fprintf(a.stdout, "  %-8s %s\n", kv[0], v)
 	}
 	if attribute.IsWorkRow(s.Kind) {
-		if m, ok := a.matcher.Match(rules.Fields{App: s.App, Title: s.Title, URL: s.URL, CWD: s.CWD, TS: s.TS}); ok {
+		if m, ok := a.matcher.Match(attribute.RuleFields(s)); ok {
 			fmt.Fprintf(a.stdout, "  matches  rule %d: %s\n", m.RuleID, describeRule(a.cfg.Rules[m.RuleID]))
 		} else {
 			fmt.Fprintln(a.stdout, "  matches  no rule")

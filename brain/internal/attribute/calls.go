@@ -93,7 +93,7 @@ func Breakdown(samples []Sample, st Stretch, p Params) []Line {
 			continue
 		}
 		k := [2]string{MeetingLine, ""}
-		if m, ok := p.Match(fields(samples[j])); ok {
+		if m, ok := p.Match(RuleFields(samples[j])); ok {
 			k = [2]string{m.Project, m.Subproject}
 		}
 		acc[k] += sp.To - sp.From

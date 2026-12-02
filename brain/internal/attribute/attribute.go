@@ -87,7 +87,7 @@ func Attribute(samples []Sample, p Params) []Interval {
 				for j := i; j < end; j++ {
 					proj, sub, rule := d.Project, d.Subproject, RuleCallProject
 					if d.Decision == DecisionSplit {
-						if m, ok := p.Match(fields(samples[j])); ok {
+						if m, ok := p.Match(RuleFields(samples[j])); ok {
 							proj, sub, rule = m.Project, m.Subproject, strconv.Itoa(m.RuleID)
 						} else {
 							rule = RuleCallMeeting
@@ -118,7 +118,7 @@ func Attribute(samples []Sample, p Params) []Interval {
 			i = end
 			continue
 		}
-		if m, ok := p.Match(fields(s)); ok {
+		if m, ok := p.Match(RuleFields(s)); ok {
 			emit(sp, m.Project, m.Subproject, strconv.Itoa(m.RuleID))
 			attributed(sp, m.Project, m.Subproject)
 		} else if len(bg) > 0 && bg[i] != "" && s.App == bg[i] {
@@ -144,7 +144,7 @@ func Attribute(samples []Sample, p Params) []Interval {
 // firstMatch is the first rule match inside a call's samples.
 func firstMatch(call []Sample, p Params) (rules.Match, bool) {
 	for _, s := range call {
-		if m, ok := p.Match(fields(s)); ok {
+		if m, ok := p.Match(RuleFields(s)); ok {
 			return m, true
 		}
 	}
