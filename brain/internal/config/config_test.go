@@ -111,6 +111,7 @@ func TestParseErrors(t *testing.T) {
 		{"profile with cwd_prefix", valid + "\n[[rules]]\nproject = \"phd\"\nprofile = \"Work\"\ncwd_prefix = \"~/x\"\n", "rules[2]: a profile rule cannot also have app, title_regex, url_regex or cwd_prefix"},
 		{"two undated rules with the same profile", valid + "\n[[rules]]\nproject = \"phd\"\nprofile = \"Work\"\n\n[[rules]]\nproject = \"phd\"\nprofile = \"Work\"\n", "rules[2] and rules[3]: same profile and space can match the same day; give them from/until days that do not overlap"},
 		{"touching dated windows overlap because until is inclusive", valid + "\n[[rules]]\nproject = \"phd\"\nprofile = \"Work\"\nfrom = \"2026-11-01\"\nuntil = \"2026-11-10\"\n\n[[rules]]\nproject = \"phd\"\nprofile = \"Work\"\nfrom = \"2026-11-10\"\nuntil = \"2026-11-20\"\n", "rules[2] and rules[3]: same profile and space can match the same day; give them from/until days that do not overlap"},
+		{"two open-ended rules with the same profile", valid + "\n[[rules]]\nproject = \"phd\"\nprofile = \"Work\"\nfrom = \"2026-11-01\"\n\n[[rules]]\nproject = \"phd\"\nprofile = \"Work\"\nfrom = \"2026-11-15\"\n", "rules[2] and rules[3]: same profile and space can match the same day; give them from/until days that do not overlap"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

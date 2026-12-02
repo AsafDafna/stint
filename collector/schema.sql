@@ -17,7 +17,7 @@
 --   samples.call_app: every process holding the mic, each resolved to its top-most ancestor bundle id below launchd
 --                     (".helper*" suffixes stripped), deduplicated, comma-joined in enumeration order; none -> NULL.
 --                     The brain matches ANY element against its call_apps allowlist.
---   samples.space / samples.profile : the front Search window's space and profile names, set only on Search samples that carry a URL; NULL otherwise.
+--   samples.space / samples.profile : the front Search window's space and profile names, set only on Search samples that carry a URL; NULL otherwise (an empty name is stored as NULL).
 --   samples.idle_s  : the collector writes a row when idle crosses 300 s; the brain's idle_minutes*60 must equal 300
 --                     (a different value is only seen at the next heartbeat, i.e. up to 60 s late).
 --   meta.projects   : sorted, comma-joined project names from rules.toml, written by the brain every run;

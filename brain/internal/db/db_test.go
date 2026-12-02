@@ -379,9 +379,8 @@ func TestIntervalsRoundTripAndNulls(t *testing.T) {
 	}
 }
 
-// A database the collector has not restarted on yet still says "4"; the brain must
-// refuse it (the run command turns this into the health push) rather than fail later on
-// a decision value the old schema rejects.
+// A database still at schema version 4 is refused up front, so the run command can push
+// the health alert instead of failing later on a decision value the old schema rejects.
 func TestCheckSchemaRefusesVersion4(t *testing.T) {
 	sq := testDB(t)
 	if err := SetMeta(sq, "schema_version", "4"); err != nil {

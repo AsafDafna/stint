@@ -269,6 +269,7 @@ func TestProfileRules(t *testing.T) {
 	dec := time.Date(2026, 12, 2, 12, 0, 0, 0, cfg.Location).Unix()
 	checkMatches(t, New(cfg), []matchCase{
 		{"profile only", Fields{App: searchApp, URL: docsPage, Profile: "Work", Space: "Docs"}, Match{"work", "", 0}, true},
+		{"profile without a space", Fields{App: searchApp, URL: docsPage, Profile: "Work"}, Match{"work", "", 0}, true},
 		{"profile and space beats profile", Fields{App: searchApp, URL: docsPage, Profile: "Work", Space: "Clients"}, Match{"clients", "acme", 1}, true},
 		{"site rule wins", Fields{App: searchApp, URL: "https://bank.example/", Profile: "Work", Space: "Clients"}, Match{"home", "", 5}, true},
 		{"no profile", Fields{App: searchApp, URL: docsPage}, Match{}, false},
