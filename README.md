@@ -292,6 +292,12 @@ push between the two steps.
   replaces the next path segment). `from` / `until = "YYYY-MM-DD"` (local days, inclusive, either optional)
   limit a rule to those days. A dated rule is the durable way to correct past days, since `stint recompute`
   re-applies it; put it above the rule it corrects. Learned rules never get dates.
+- **Profile and space rules.** `profile = "Work"` and `space = "Clients"` match the Search browser's profile
+  and space names (Search only). Profile rules run after every other rule. A rule with profile and space beats
+  one with profile only, and a dated rule beats an undated one with the same names, so "put it above" does not
+  apply here. Two rules that can both match stop every run, and any `stint` command shows the error at once.
+  Names are saved with each sample, so after a rename add a rule for the new name and keep the old one.
+  `stint explain` shows the exact names.
 - **Learned rules.** Ticking **always** in the stretch pop-up makes the brain append a rule at the end of
   `rules.toml`, under a `# added by stint pop-up <date> | stretch <start> | <label>` line, and keep the file as
   it was before that run in `rules.toml.bak`. Appended rules come last in first-match order, so a hand-written

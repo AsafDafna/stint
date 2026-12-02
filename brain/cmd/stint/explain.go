@@ -83,7 +83,7 @@ func (a *app) explainAt(t time.Time) error {
 		return nil
 	}
 	fmt.Fprintf(a.stdout, "sample #%d at %s (kind=%s)\n", s.ID, a.fmtTS(s.TS), s.Kind)
-	for _, kv := range [][2]string{{"app", s.App}, {"title", s.Title}, {"url", s.URL}, {"cwd", s.CWD}, {"idle_s", strconv.FormatInt(s.IdleS, 10)}, {"call_app", s.CallApp}} {
+	for _, kv := range [][2]string{{"app", s.App}, {"title", s.Title}, {"url", s.URL}, {"profile", s.Profile}, {"space", s.Space}, {"cwd", s.CWD}, {"idle_s", strconv.FormatInt(s.IdleS, 10)}, {"call_app", s.CallApp}} {
 		v := kv[1]
 		if v == "" {
 			v = "-"
@@ -208,6 +208,12 @@ func describeRule(r config.Rule) string {
 	}
 	if r.CWDPrefix != "" {
 		s += " cwd_prefix=" + r.CWDPrefix
+	}
+	if r.Profile != "" {
+		s += " profile=" + r.Profile
+	}
+	if r.Space != "" {
+		s += " space=" + r.Space
 	}
 	if r.From != "" {
 		s += " from=" + r.From

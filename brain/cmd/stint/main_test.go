@@ -2058,6 +2058,21 @@ func TestExplainDescribesStretchRuleIDsAndSubprojects(t *testing.T) {
 	}
 }
 
+func TestExplainShowsProfileAndSpace(t *testing.T) {
+	e := newEnv(t)
+	f, _ := os.OpenFile(e.cfgPath, os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString("\n[[rules]]\nproject = \"acme\"\nprofile = \"Work\"\nspace = \"Clients\"\n")
+	f.Close()
+	base := time.Date(2026, 9, 16, 10, 0, 0, 0, e.loc).Unix()
+	e.insert(t, attribute.Sample{TS: base, Kind: "heartbeat", App: "com.officecommun.search", Title: "Inbox", URL: "https://example.com/inbox", Profile: "Work", Space: "Clients", IdleS: 2})
+	_, out, errs := e.exec(t, time.Unix(base+3600, 0), "explain", strconv.FormatInt(base+30, 10))
+	for _, want := range []string{"  profile  Work\n", "  space    Clients\n", "profile=Work space=Clients\n"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in %q (err %q)", want, out, errs)
+		}
+	}
+}
+
 // A dated correction above an undated cwd rule books only its own local day: run, recompute
 // and explain all apply the same window.
 func TestDatedRuleAcrossLocalMidnight(t *testing.T) {
