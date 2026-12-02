@@ -46,6 +46,8 @@ type Rule struct {
 	TitleRegex string `toml:"title_regex"`
 	URLRegex   string `toml:"url_regex"`
 	CWDPrefix  string `toml:"cwd_prefix"`
+	Profile    string `toml:"profile"`
+	Space      string `toml:"space"`
 	From       string `toml:"from"`  // YYYY-MM-DD local, inclusive
 	Until      string `toml:"until"` // YYYY-MM-DD local, inclusive
 
@@ -54,6 +56,9 @@ type Rule struct {
 	Start   time.Time      `toml:"-"` // local midnight of From; zero when unset
 	End     time.Time      `toml:"-"` // local midnight after Until, exclusive; zero when unset
 }
+
+// Dated reports whether the rule has a from or until day.
+func (r Rule) Dated() bool { return !r.Start.IsZero() || !r.End.IsZero() }
 
 // Config is the validated rules file plus values derived from it.
 type Config struct {
@@ -187,8 +192,15 @@ func (c *Config) validate() error {
 		if _, ok := c.Projects[r.Project]; !ok {
 			return fmt.Errorf("rules[%d]: project %q is not declared under [projects]", i, r.Project)
 		}
-		if r.App == "" && r.TitleRegex == "" && r.URLRegex == "" && r.CWDPrefix == "" {
-			return fmt.Errorf("rules[%d]: needs at least one of app, title_regex, url_regex, cwd_prefix", i)
+		if r.Space != "" && r.Profile == "" {
+			return fmt.Errorf("rules[%d]: space needs profile", i)
+		}
+		siteCondition := r.App != "" || r.TitleRegex != "" || r.URLRegex != "" || r.CWDPrefix != ""
+		if !siteCondition && r.Profile == "" {
+			return fmt.Errorf("rules[%d]: needs at least one of app, title_regex, url_regex, cwd_prefix, profile", i)
+		}
+		if siteCondition && r.Profile != "" {
+			return fmt.Errorf("rules[%d]: a profile rule cannot also have app, title_regex, url_regex or cwd_prefix", i)
 		}
 		if r.Subproject != "" && !SubprojectRE.MatchString(r.Subproject) {
 			return fmt.Errorf("rules[%d]: subproject %q must match %s", i, r.Subproject, SubprojectRE)
@@ -222,7 +234,26 @@ func (c *Config) validate() error {
 			}
 		}
 	}
+	for i, a := range c.Rules {
+		if a.Profile == "" {
+			continue
+		}
+		for j := i + 1; j < len(c.Rules); j++ {
+			if b := c.Rules[j]; a.Profile == b.Profile && a.Space == b.Space && canTie(a, b) {
+				return fmt.Errorf("rules[%d] and rules[%d]: same profile and space can match the same day; give them from/until days that do not overlap", i, j)
+			}
+		}
+	}
 	return nil
+}
+
+// canTie reports whether two rules with the same names can both win on one day. An undated
+// rule loses to a dated one at match time, so that pair never ties.
+func canTie(a, b Rule) bool {
+	if a.Dated() != b.Dated() {
+		return false
+	}
+	return (a.End.IsZero() || b.Start.Before(a.End)) && (b.End.IsZero() || a.Start.Before(b.End))
 }
 
 // ProjectNames lists the [projects.*] names sorted; the brain writes them to

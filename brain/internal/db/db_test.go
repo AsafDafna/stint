@@ -94,7 +94,7 @@ func TestSchemaVersionCheck(t *testing.T) {
 	if err := CheckSchema(sq); err != nil {
 		t.Fatalf("fresh fixture should pass: %v", err)
 	}
-	if err := SetMeta(sq, "schema_version", "5"); err != nil {
+	if err := SetMeta(sq, "schema_version", "6"); err != nil {
 		t.Fatal(err)
 	}
 	err := CheckSchema(sq)
@@ -197,6 +197,30 @@ func TestDeleteMeta(t *testing.T) {
 	}
 	if err := CheckSchema(sq); err != nil {
 		t.Fatalf("DeleteMeta must only touch its key: %v", err)
+	}
+}
+
+func TestSamplesSpaceProfileRoundTrip(t *testing.T) {
+	sq := testDB(t)
+	in := []attribute.Sample{
+		{TS: 100, Kind: "sample", App: "A", URL: "u", Space: "Clients", Profile: "Work"},
+		{TS: 160, Kind: "sample", App: "A", URL: "u"},
+	}
+	for _, s := range in {
+		if _, err := InsertSample(sq, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := ReadSamples(sq, 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Space != "Clients" || got[0].Profile != "Work" || got[1].Space != "" || got[1].Profile != "" {
+		t.Fatalf("got %+v", got)
+	}
+	var nulls int
+	if err := sq.QueryRow(`SELECT COUNT(*) FROM samples WHERE space IS NULL AND profile IS NULL`).Scan(&nulls); err != nil || nulls != 1 {
+		t.Fatalf("empty names must be stored as NULL: nulls=%d err=%v", nulls, err)
 	}
 }
 
@@ -355,19 +379,18 @@ func TestIntervalsRoundTripAndNulls(t *testing.T) {
 	}
 }
 
-// A database the collector has not restarted on yet still says "3"; the brain must
-// refuse it (the run command turns this into the health push) rather than fail later on
-// a decision value the old schema rejects.
-func TestCheckSchemaRefusesVersion3(t *testing.T) {
+// A database still at schema version 4 is refused up front, so the run command can push
+// the health alert instead of failing later on a decision value the old schema rejects.
+func TestCheckSchemaRefusesVersion4(t *testing.T) {
 	sq := testDB(t)
-	if err := SetMeta(sq, "schema_version", "3"); err != nil {
+	if err := SetMeta(sq, "schema_version", "4"); err != nil {
 		t.Fatal(err)
 	}
 	err := CheckSchema(sq)
 	if !errors.Is(err, ErrSchema) {
 		t.Fatalf("want ErrSchema, got %v", err)
 	}
-	if err := SetMeta(sq, "schema_version", "4"); err != nil {
+	if err := SetMeta(sq, "schema_version", "5"); err != nil {
 		t.Fatal(err)
 	}
 	if err := CheckSchema(sq); err != nil {

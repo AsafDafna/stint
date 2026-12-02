@@ -24,7 +24,7 @@ import (
 var testSchema string
 
 // SchemaVersion is the only meta.schema_version this brain understands.
-const SchemaVersion = "4"
+const SchemaVersion = "5"
 
 // ErrBeforeHorizon: a requested time precedes the oldest retained sample (exit code 2).
 var ErrBeforeHorizon = errors.New("before the oldest retained sample (raw retention horizon)")

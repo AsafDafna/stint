@@ -19,6 +19,6 @@
   <key>LSUIElement</key>
   <true/>
   <key>NSAppleEventsUsageDescription</key>
-  <string>stint reads the active tab URL of Wavebox, Chrome and Search to attribute your time to projects. Nothing leaves this Mac.</string>
+  <string>stint reads the active tab URL of Wavebox, Chrome and Search, and the profile and space names of Search, to attribute your time to projects. Nothing leaves this Mac.</string>
 </dict>
 </plist>

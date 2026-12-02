@@ -10,6 +10,14 @@ struct Sample: Equatable {
     var cwd: String?        // terminal foreground cwd
     var idleS: Int?         // seconds since last input event
     var callApp: String?    // bundle id of the app holding the mic
+    var space: String? = nil    // Search window's space name, only with a URL
+    var profile: String? = nil  // Search window's profile name, only with a URL
+}
+
+struct BrowserRead: Equatable {
+    var url: String
+    var space: String?
+    var profile: String?
 }
 
 struct TotalRow: Equatable {
@@ -125,6 +133,26 @@ enum Pure {
     COMMIT;
     """
 
+    static let samplesColumnsSQL = "SELECT name FROM pragma_table_info('samples')"
+
+    /// `columns` are the names `samplesColumnsSQL` returns. Empty means no table yet, so CREATE TABLE makes them.
+    static func samplesV5Migration(columns: [String]) -> String? {
+        if columns.isEmpty { return nil }
+        let missing = ["space", "profile"].filter { !columns.contains($0) }
+        if missing.isEmpty { return nil }
+        return missing.map { "ALTER TABLE samples ADD COLUMN \($0) TEXT;" }.joined(separator: "\n")
+    }
+
+    static let searchFieldSeparator: Character = "\u{1F}"
+
+    /// `raw` is `url<US>space<US>profile<US>nameError`; a failed name lookup still keeps the URL.
+    static func parseSearchRead(_ raw: String) -> (read: BrowserRead, nameError: String?)? {
+        let fields = raw.split(separator: searchFieldSeparator, omittingEmptySubsequences: false).map(String.init)
+        guard fields.count == 4, !fields[0].isEmpty else { return nil }
+        func name(_ s: String) -> String? { s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : s }
+        return (BrowserRead(url: fields[0], space: name(fields[1]), profile: name(fields[2])), fields[3].isEmpty ? nil : fields[3])
+    }
+
     // MARK: title normalization
 
     /// Strips leading "(n) " unread counters and a trailing "hh:mm:ss" / "mm:ss" timer.
@@ -150,7 +178,8 @@ enum Pure {
         guard let last = lastWritten else { return "sample" }
         if last.kind != "sample" && last.kind != "heartbeat" { return "sample" }  // after a boundary row, re-baseline
         if last.app != current.app || last.title != current.title || last.url != current.url
-            || last.cwd != current.cwd || last.callApp != current.callApp {
+            || last.cwd != current.cwd || last.callApp != current.callApp
+            || last.space != current.space || last.profile != current.profile {
             return "sample"
         }
         let wasIdle = (last.idleS ?? 0) >= idleThresholdS
@@ -867,6 +896,8 @@ enum Pure {
         obj["cwd"] = s.cwd ?? NSNull()
         obj["idle_s"] = s.idleS ?? NSNull()
         obj["call_app"] = s.callApp ?? NSNull()
+        obj["space"] = s.space ?? NSNull()
+        obj["profile"] = s.profile ?? NSNull()
         let data = try! JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys])
         return String(decoding: data, as: UTF8.self)
     }

@@ -46,6 +46,12 @@ paid = true
 #   subproject = "thesis"
 #   from = "2026-11-08"
 #   until = "2026-11-08"
+# Search browser only: profile / space = "name" match its profile and space names exactly (case-sensitive).
+# Profile rules run after every other rule, so file order does not matter between them:
+#   [[rules]]
+#   project = "acme"
+#   profile = "Work"
+#   space = "Clients"
 # the stretch pop-up appends its learned rules at the end of this file, each under a "# added by stint pop-up" line;
 # rules above them win. For an app you never want asked about (WhatsApp), declare a project such as
 # [projects.personal] once and tick "always" -> personal in the pop-up.

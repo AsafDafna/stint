@@ -91,19 +91,40 @@ final class Store {
         db = h
         sqlite3_busy_timeout(h, 5000)
         var errMsg: UnsafeMutablePointer<CChar>?
-        var callsSQL: String?
-        var probe: OpaquePointer?
         var migrateError: String?
-        if sqlite3_prepare_v2(h, "SELECT sql FROM sqlite_master WHERE type='table' AND name='calls'", -1, &probe, nil) != SQLITE_OK {
+        var columns: [String] = []
+        var columnsProbe: OpaquePointer?
+        if sqlite3_prepare_v2(h, Pure.samplesColumnsSQL, -1, &columnsProbe, nil) != SQLITE_OK {
             migrateError = String(cString: sqlite3_errmsg(h))
         } else {
-            switch sqlite3_step(probe) {
-            case SQLITE_ROW: callsSQL = sqlite3_column_text(probe, 0).map { String(cString: $0) }
-            case SQLITE_DONE: break
-            default: migrateError = String(cString: sqlite3_errmsg(h))
+            var rc = sqlite3_step(columnsProbe)
+            while rc == SQLITE_ROW {
+                if let name = sqlite3_column_text(columnsProbe, 0) { columns.append(String(cString: name)) }
+                rc = sqlite3_step(columnsProbe)
             }
+            if rc != SQLITE_DONE { migrateError = String(cString: sqlite3_errmsg(h)) }
         }
-        sqlite3_finalize(probe)
+        sqlite3_finalize(columnsProbe)
+        if migrateError == nil, let addColumns = Pure.samplesV5Migration(columns: columns),
+           sqlite3_exec(h, addColumns, nil, nil, &errMsg) != SQLITE_OK {
+            migrateError = errMsg.map { String(cString: $0) } ?? "unknown"
+            sqlite3_free(errMsg)
+            errMsg = nil
+        }
+        var callsSQL: String?
+        if migrateError == nil {
+            var probe: OpaquePointer?
+            if sqlite3_prepare_v2(h, "SELECT sql FROM sqlite_master WHERE type='table' AND name='calls'", -1, &probe, nil) != SQLITE_OK {
+                migrateError = String(cString: sqlite3_errmsg(h))
+            } else {
+                switch sqlite3_step(probe) {
+                case SQLITE_ROW: callsSQL = sqlite3_column_text(probe, 0).map { String(cString: $0) }
+                case SQLITE_DONE: break
+                default: migrateError = String(cString: sqlite3_errmsg(h))
+                }
+            }
+            sqlite3_finalize(probe)
+        }
         if migrateError == nil, Pure.callsNeedsV4Rebuild(createSQL: callsSQL),
            sqlite3_exec(h, Pure.callsV4Rebuild, nil, nil, &errMsg) != SQLITE_OK {
             migrateError = errMsg.map { String(cString: $0) } ?? "unknown"
@@ -122,7 +143,7 @@ final class Store {
             close()
             return
         }
-        let sql = "INSERT INTO samples (ts, kind, app, title, url, cwd, idle_s, call_app) VALUES (?,?,?,?,?,?,?,?)"
+        let sql = "INSERT INTO samples (ts, kind, app, title, url, cwd, idle_s, call_app, space, profile) VALUES (?,?,?,?,?,?,?,?,?,?)"
         if sqlite3_prepare_v2(h, sql, -1, &insert, nil) != SQLITE_OK {
             _lastError = "prepare: " + String(cString: sqlite3_errmsg(h))
             close()
@@ -172,7 +193,7 @@ final class Store {
         }
         bindText(3, s.app); bindText(4, s.title); bindText(5, s.url); bindText(6, s.cwd)
         if let i = s.idleS { sqlite3_bind_int64(stmt, 7, Int64(i)) } else { sqlite3_bind_null(stmt, 7) }
-        bindText(8, s.callApp)
+        bindText(8, s.callApp); bindText(9, s.space); bindText(10, s.profile)
         let rc = sqlite3_step(stmt)
         if rc != SQLITE_DONE {
             _lastError = "step: " + String(cString: sqlite3_errmsg(h))
@@ -768,7 +789,7 @@ enum Rex {
 
 // MARK: - Browser URL (Apple Events; NSAppleScript is main-thread-only, so the send hops to main; 60 s backoff after any failure)
 
-/// Worst case ~3 s main-thread stall per hung browser sample (three Apple Events, each bounded by
+/// Worst case ~4 s main-thread stall per hung browser sample (four Apple Events, each bounded by
 /// `with timeout of 1 second`), then 60 s backoff. The first-run TCC consent prompt is asked in
 /// `refresh`, off the main thread (see there).
 final class BrowserURL {
@@ -776,17 +797,18 @@ final class BrowserURL {
     private let lock = NSLock()
     private let cacheTtlS: TimeInterval = 15
     private var scripts: [String: NSAppleScript] = [:]   // main thread only
+    private var searchNamesErrorLogged = false           // main thread only
     private var inFlight: Set<String> = []               // guarded by lock, keyed by bundle id
     private var backoffUntil: [String: Date] = [:]       // guarded by lock
-    private var latest: [String: (url: String, fetchedAt: Date)] = [:]   // guarded by lock; absent = unknown / incognito / not yet fetched
+    private var latest: [String: (read: BrowserRead, fetchedAt: Date)] = [:]   // guarded by lock; absent = unknown / incognito / not yet fetched
     private var consentAnswered: Set<String> = []        // guarded by lock
 
-    enum Outcome { case url(String), none, failure(String) }
+    enum Outcome { case read(BrowserRead), none, failure(String) }
 
-    /// Returns the last known URL for `bundleId` if it was fetched within the last 15 s (else nil, even
+    /// Returns the last read for `bundleId` if it was fetched within the last 15 s (else nil, even
     /// if a stale value is cached), and schedules one refresh unless one is in flight or backed off.
     /// Never blocks the caller (the tick).
-    func url(for bundleId: String) -> String? {
+    func read(for bundleId: String) -> BrowserRead? {
         lock.lock()
         let entry = latest[bundleId]
         let busy = inFlight.contains(bundleId)
@@ -795,7 +817,7 @@ final class BrowserURL {
         lock.unlock()
         if !busy && !backedOff { queue.async { [self] in refresh(bundleId) } }
         guard let entry = entry, Date().timeIntervalSince(entry.fetchedAt) < cacheTtlS else { return nil }
-        return entry.url
+        return entry.read
     }
 
     /// Browser queue. Never launches the browser: only a running instance is addressed.
@@ -831,7 +853,7 @@ final class BrowserURL {
                 finish(bundleId, .none)
                 return
             }
-            let result = fetch(bundleId)   // main thread; each Apple Event reply is bounded by `with timeout of 1 second`, at most three events (~3 s worst case)
+            let result = fetch(bundleId)   // main thread; each Apple Event reply is bounded by `with timeout of 1 second`, at most four events (~4 s worst case)
             queue.async { self.finish(bundleId, result) }
         }
     }
@@ -842,12 +864,12 @@ final class BrowserURL {
         lock.lock(); defer { lock.unlock() }
         inFlight.remove(bundleId)
         switch result {
-        case .url(let u):
-            latest[bundleId] = (u, Date())
+        case .read(let r):
+            latest[bundleId] = (r, Date())
         case .none:
             latest[bundleId] = nil
         case .failure(let msg):
-            // Leave `latest` alone: the 15 s TTL in url(for:) expires it on its own, and dropping it here
+            // Leave `latest` alone: the 15 s TTL in read(for:) expires it on its own, and dropping it here
             // would blank the URL of a sample taken moments before a transient failure.
             backoffUntil[bundleId] = Date().addingTimeInterval(browserBackoffS)
             log("browser url \(bundleId) failed, backing off \(browserBackoffS) s: \(msg)")
@@ -856,25 +878,42 @@ final class BrowserURL {
 
     /// Main thread only. "INCOGNITO" marks a private window (Chromium `mode`, verified on Wavebox 2026-09-16)
     /// or a Search private tab (its sdef: `current tab` is missing value); a script-level error comes back as
-    /// "ERR:<number>:<message>". At most three Apple Events, each under `with timeout of 1 second`: ~3 s worst case.
+    /// "ERR:<number>:<message>". Search returns four fields, see `Pure.parseSearchRead`. At most four Apple
+    /// Events, each under `with timeout of 1 second`: ~4 s worst case.
     private func fetch(_ bundleId: String) -> Outcome {
         let script: NSAppleScript
+        let isSearch = bundleId == Bundles.search
         if let cached = scripts[bundleId] {
             script = cached
         } else {
-            let tabURL = bundleId == Bundles.search
+            // Raw codes: the word `space` clashes with an AppleScript constant.
+            let tabURL = isSearch
                 ? """
                   set t to current tab of w
                   if t is missing value then return "INCOGNITO"
-                  return URL of t
+                  set u to URL of t
+                  if u is missing value then return ""
+                  set u to u as text
+                  try
+                      set p to properties of w
+                      set s to «class wSpc» of p
+                      set f to «class wPrf» of p
+                      if s is missing value then set s to ""
+                      if f is missing value then set f to ""
+                      return u & sep & s & sep & f & sep
+                  on error errMsg number errNum
+                      return u & sep & sep & sep & errNum & ":" & errMsg
+                  end try
                   """
                 : """
                   set m to mode of w
                   if m is "incognito" then return "INCOGNITO"
                   return URL of active tab of w
                   """
+            // Outside the tell block, so AppleScript makes the character itself instead of asking the browser for it.
+            let separator = isSearch ? "set sep to character id 31\n" : ""
             let src = """
-            tell application id "\(bundleId)"
+            \(separator)tell application id "\(bundleId)"
                 with timeout of 1 second
                     try
                         set w to front window
@@ -902,11 +941,17 @@ final class BrowserURL {
             if isNoWindow(Int(body.prefix(while: { $0 != ":" }))) { return .none }
             return .failure(body)
         }
-        return value.isEmpty ? .none : .url(value)
+        guard isSearch else { return value.isEmpty ? .none : .read(BrowserRead(url: value, space: nil, profile: nil)) }
+        guard let parsed = Pure.parseSearchRead(value) else { return .none }
+        if let nameError = parsed.nameError, !searchNamesErrorLogged {
+            searchNamesErrorLogged = true
+            log("search names failed: \(nameError)")
+        }
+        return .read(parsed.read)
     }
 
     /// -1719 (errAEIllegalIndex) and -1728 (errAENoSuchObject) mean "no front window" / "can't get that
-    /// object": the browser is running with no window, or the window closed between two of the three events.
+    /// object": the browser is running with no window, or the window closed between two of its events.
     /// Ordinary, not a fault, so it maps to `.none` — no backoff and no log line every 5 s.
     private func isNoWindow(_ number: Int?) -> Bool {
         number == -1719 || number == -1728
@@ -984,9 +1029,9 @@ final class Collector {
         }
         let rawTitle = front.flatMap { Sensors.focusedWindowTitle(pid: $0.processIdentifier) }
         let title = Pure.normalizeTitle(rawTitle)
-        var url: String?
+        var read: BrowserRead?
         if let a = app, Bundles.browsers.contains(a) {
-            url = browser.url(for: a)
+            read = browser.read(for: a)
         }
         var cwd: String?
         if let a = app, Bundles.herdrHosts.contains(a) {
@@ -999,8 +1044,8 @@ final class Collector {
         } else if let a = app, Bundles.terminals.contains(a) {
             cwd = Sensors.cwdFromHookFiles()
         }
-        return Sample(ts: nowTs(), kind: "sample", app: app, title: title, url: url, cwd: cwd,
-                      idleS: idle, callApp: Sensors.callApp())
+        return Sample(ts: nowTs(), kind: "sample", app: app, title: title, url: read?.url, cwd: cwd,
+                      idleS: idle, callApp: Sensors.callApp(), space: read?.space, profile: read?.profile)
     }
 
     private func tick() {

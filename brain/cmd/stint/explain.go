@@ -12,7 +12,6 @@ import (
 	"stint/internal/ingest"
 	"stint/internal/localday"
 	"stint/internal/report"
-	"stint/internal/rules"
 )
 
 const explainTopN = 10
@@ -84,7 +83,7 @@ func (a *app) explainAt(t time.Time) error {
 		return nil
 	}
 	fmt.Fprintf(a.stdout, "sample #%d at %s (kind=%s)\n", s.ID, a.fmtTS(s.TS), s.Kind)
-	for _, kv := range [][2]string{{"app", s.App}, {"title", s.Title}, {"url", s.URL}, {"cwd", s.CWD}, {"idle_s", strconv.FormatInt(s.IdleS, 10)}, {"call_app", s.CallApp}} {
+	for _, kv := range [][2]string{{"app", s.App}, {"title", s.Title}, {"url", s.URL}, {"profile", s.Profile}, {"space", s.Space}, {"cwd", s.CWD}, {"idle_s", strconv.FormatInt(s.IdleS, 10)}, {"call_app", s.CallApp}} {
 		v := kv[1]
 		if v == "" {
 			v = "-"
@@ -92,7 +91,7 @@ func (a *app) explainAt(t time.Time) error {
 		fmt.Fprintf(a.stdout, "  %-8s %s\n", kv[0], v)
 	}
 	if attribute.IsWorkRow(s.Kind) {
-		if m, ok := a.matcher.Match(rules.Fields{App: s.App, Title: s.Title, URL: s.URL, CWD: s.CWD, TS: s.TS}); ok {
+		if m, ok := a.matcher.Match(attribute.RuleFields(s)); ok {
 			fmt.Fprintf(a.stdout, "  matches  rule %d: %s\n", m.RuleID, describeRule(a.cfg.Rules[m.RuleID]))
 		} else {
 			fmt.Fprintln(a.stdout, "  matches  no rule")
@@ -209,6 +208,12 @@ func describeRule(r config.Rule) string {
 	}
 	if r.CWDPrefix != "" {
 		s += " cwd_prefix=" + r.CWDPrefix
+	}
+	if r.Profile != "" {
+		s += " profile=" + r.Profile
+	}
+	if r.Space != "" {
+		s += " space=" + r.Space
 	}
 	if r.From != "" {
 		s += " from=" + r.From

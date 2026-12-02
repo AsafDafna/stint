@@ -7,7 +7,7 @@ import (
 	"stint/internal/attribute"
 )
 
-const sampleColumns = `id, ts, kind, COALESCE(app,''), COALESCE(title,''), COALESCE(url,''), COALESCE(cwd,''), COALESCE(idle_s,0), COALESCE(call_app,'')`
+const sampleColumns = `id, ts, kind, COALESCE(app,''), COALESCE(title,''), COALESCE(url,''), COALESCE(cwd,''), COALESCE(idle_s,0), COALESCE(call_app,''), COALESCE(space,''), COALESCE(profile,'')`
 
 // ReadSamples returns rows with fromID <= id <= toID, ordered by id. toID <= 0 means no upper bound.
 func ReadSamples(sq *sql.DB, fromID, toID int64) ([]attribute.Sample, error) {
@@ -33,8 +33,8 @@ func LastSampleBefore(sq *sql.DB, t int64) (attribute.Sample, bool, error) {
 
 // InsertSample adds a row and returns its id. Tests and fixtures only; the collector writes production rows.
 func InsertSample(sq *sql.DB, s attribute.Sample) (int64, error) {
-	res, err := sq.Exec(`INSERT INTO samples(ts, kind, app, title, url, cwd, idle_s, call_app) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		s.TS, s.Kind, nullIfEmpty(s.App), nullIfEmpty(s.Title), nullIfEmpty(s.URL), nullIfEmpty(s.CWD), s.IdleS, nullIfEmpty(s.CallApp))
+	res, err := sq.Exec(`INSERT INTO samples(ts, kind, app, title, url, cwd, idle_s, call_app, space, profile) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		s.TS, s.Kind, nullIfEmpty(s.App), nullIfEmpty(s.Title), nullIfEmpty(s.URL), nullIfEmpty(s.CWD), s.IdleS, nullIfEmpty(s.CallApp), nullIfEmpty(s.Space), nullIfEmpty(s.Profile))
 	if err != nil {
 		return 0, err
 	}
@@ -113,7 +113,7 @@ func scanSamples(rows *sql.Rows, err error) ([]attribute.Sample, error) {
 	var out []attribute.Sample
 	for rows.Next() {
 		var s attribute.Sample
-		if err := rows.Scan(&s.ID, &s.TS, &s.Kind, &s.App, &s.Title, &s.URL, &s.CWD, &s.IdleS, &s.CallApp); err != nil {
+		if err := rows.Scan(&s.ID, &s.TS, &s.Kind, &s.App, &s.Title, &s.URL, &s.CWD, &s.IdleS, &s.CallApp, &s.Space, &s.Profile); err != nil {
 			return nil, err
 		}
 		out = append(out, s)
