@@ -93,7 +93,7 @@
   5. `project = "home"`, `url_regex = 'bank\.example'` (a site rule, last in the file)
 
   Table cases:
-  - "profile only": Profile `Work`, Space `Docs` → `work`, the profile rule's index
+  - "profile only": Profile `Work`, Space `Docs` → `work`, rule 0
   - "profile and space beats profile": Profile `Work`, Space `Clients` → `clients` sub `acme`
   - "site rule wins": URL `https://bank.example/`, Profile `Work`, Space `Clients` → `home`, rule 5 (below every profile rule)
   - "no profile": Profile `""`, Space `""`, any URL without a site rule → no match
