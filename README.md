@@ -256,7 +256,13 @@ night install proves less.
 
 ### Rebuild after a code change
 
-The brain needs no reload: after `brain/build.sh` the next scheduled run uses the new binary.
+After `brain/build.sh`, reload the brain. Each build has a new ad-hoc signature, and launchd refuses to start
+it until the job is loaded again (`launchctl print` shows `last exit reason = OS_REASON_CODESIGNING`):
+
+```
+launchctl bootout gui/$UID/dev.asafdafna.stint.brain
+launchctl bootstrap gui/$UID ~/Library/LaunchAgents/dev.asafdafna.stint.brain.plist
+```
 
 The collector must be stopped first. `build.sh` replaces `~/Applications/stint-collector.app` with `ditto`,
 which fails on a bundle whose binary is in use. Bring it back with `bootstrap` so launchd picks up the new
